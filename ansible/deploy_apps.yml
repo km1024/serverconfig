@@ -1,0 +1,38 @@
+---
+- name: Deploy Docker Compose Applications
+  hosts: proxmox_vms
+  become: yes 
+  vars:
+    deploy_dir: /srv/deploy
+    src_root: ../apps
+
+  tasks:
+    - name: Ensure deployment directory exists
+      ansible.builtin.file:
+        path: "{{ deploy_dir }}"
+        state: directory
+        mode: '0755'
+        # Optional: Assign ownership to your ops user so it can manage files without sudo
+        owner: ops
+        group: docker
+
+    - name: Copy app configuration files to the remote host
+      ansible.builtin.copy:
+        # The trailing slash ensures the contents of the directory (docker-compose.yml, .env, etc.) 
+        # are copied directly into the target directory, rather than copying the directory folder itself.
+        src: "{{ src_root }}/{{ inventory_hostname }}/"
+        dest: "{{ deploy_dir }}/"
+        mode: preserve
+        owner: ops
+        group: docker
+
+    - name: Deploy Docker Compose stack
+      ansible.builtin.command:
+        cmd: docker compose up -d --remove-orphans
+        chdir: "{{ deploy_dir }}"
+      register: compose_output
+      # docker compose v2 writes its status output to stderr
+      changed_when: >
+        'Created' in compose_output.stderr or 
+        'Recreated' in compose_output.stderr or 
+        'Started' in compose_output.stderr

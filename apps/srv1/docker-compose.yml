@@ -1,0 +1,27 @@
+version: '3.8'
+
+services:
+  # --- Cloudflare Tunnel Service ---
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: cloudflared
+    command: tunnel --no-autoupdate run
+    environment:
+      # The token is passed in via a .env file for security
+      - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN}
+    restart: unless-stopped
+    depends_on:
+      - static-site
+
+  # --- Static Website Service (lab1729.com) ---
+  static-site:
+    image: nginx:alpine
+    container_name: static-site-server
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      # Mount the website files into Nginx's default web root (read-only)
+      # I updated the host path to a relative './html' directory for portability,
+      # but you can change this back to an absolute path like '/var/www/html' if preferred.
+      - /srv/lab1729_com/html:/usr/share/nginx/html:ro
