@@ -61,6 +61,20 @@
         state: present
         update_cache: yes
 
+    - name: Ensure the 'docker' group exists
+      ansible.builtin.group:
+        name: docker
+        state: present
+
+    - name: Add 'ops' user to the docker group
+      ansible.builtin.user:
+        name: ops
+        groups: docker
+        append: yes # CRITICAL: Without 'append: yes', Ansible will remove 'ops' from all other groups (including sudo!)
+
+    - name: Reset SSH connection to apply user grouping
+      ansible.builtin.meta: reset_connection
+
     # --- PHASE 3: DOCKER STORAGE REDIRECTION ---
     - name: Ensure Docker config directory exists
       ansible.builtin.file:
