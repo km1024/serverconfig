@@ -15,7 +15,7 @@ locals {
   vms = {
     srv1 = {
       hostname = "srv1"
-      ip       = "10.1.30.1/8"
+      ip       = "10.87.30.1/8"
       data_gb  = 20
     }
   }
