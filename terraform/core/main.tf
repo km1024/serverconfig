@@ -51,6 +51,10 @@ resource "proxmox_virtual_environment_vm" "servers" {
         gateway = local.gateway
       }
     }
+    dns {
+      servers = [local.gateway]
+      domain  = "home.fortknocks.net"
+    }
     user_account {
       username = local.admin_user
       keys     = local.admin_keys
