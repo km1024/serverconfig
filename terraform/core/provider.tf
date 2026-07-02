@@ -13,7 +13,7 @@ terraform {
 }
 
 provider "proxmox" {
-  endpoint  = "https://pve1.home.1p64.net:8006/" 
+  endpoint  = "https://pve1.home.fortknocks.net:8006/" 
   api_token = var.proxmox_api_token
   insecure  = true
 }
