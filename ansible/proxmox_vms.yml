@@ -1,6 +1,6 @@
 ---
 - name: Configure Proxmox Server VMs
-  hosts: server_vms
+  hosts: proxmox_vms
   become: yes # Ensures all tasks run as root via sudo
   tasks:
     
