@@ -26,6 +26,18 @@
         owner: ops
         group: docker
 
+    - name: Ensure Let's Encrypt directory exists
+      ansible.builtin.file:
+        path: /srv/letsencrypt
+        state: directory
+        mode: '0755'
+
+    - name: Ensure acme.json exists with strict permissions for Traefik
+      ansible.builtin.file:
+        path: /srv/letsencrypt/acme.json
+        state: touch
+        mode: '0600'
+
     - name: Deploy Docker Compose stack
       ansible.builtin.command:
         cmd: docker compose up -d --remove-orphans
