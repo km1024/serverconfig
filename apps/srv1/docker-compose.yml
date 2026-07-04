@@ -125,7 +125,10 @@ services:
 
       # 2. Tell Traefik what domain to route here
       - "traefik.http.routers.whoami.rule=Host(`whoami.home.fortknocks.net`)"
+      
+      # 3. CRITICAL: Tell Traefik to terminate SSL using your wildcard cert
+      - "traefik.http.routers.whoami.tls=true"
 
-      # 3. Tell Traefik to accept traffic on port 443
+      # 4. Tell Traefik to accept traffic on port 443
       - "traefik.http.routers.whoami.entrypoints=websecure"
 
