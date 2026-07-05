@@ -1,6 +1,6 @@
 ---
 - name: Deploy Docker Compose Applications
-  hosts: proxmox_vms
+  hosts: linux_servers
   become: yes 
   vars:
     deploy_dir: /srv/deploy
