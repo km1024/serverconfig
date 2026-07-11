@@ -17,7 +17,7 @@ services:
     command: >
       --model nvidia/Qwen3.6-27B-NVFP4
       --trust-remote-code
-      --gpu-memory-utilization 0.40
+      --gpu-memory-utilization 0.35
       --max-model-len 65536
       --enable-chunked-prefill
       --max-num-batched-tokens 8192
@@ -46,7 +46,7 @@ services:
     command: >
       --model nvidia/Qwen3.6-35B-A3B-NVFP4
       --trust-remote-code
-      --gpu-memory-utilization 0.40
+      --gpu-memory-utilization 0.50
       --max-model-len 65536
       --enable-chunked-prefill
       --max-num-batched-tokens 8192
