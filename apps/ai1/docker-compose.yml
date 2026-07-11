@@ -15,9 +15,9 @@ services:
     env_file:
       - ./vllm.secrets.env
     command: >
-      --model unsloth/Qwen3.6-27B-NVFP4
+      --model nvidia/Qwen3.6-27B-NVFP4
       --trust-remote-code
-      --gpu-memory-utilization 0.85
+      --gpu-memory-utilization 0.40
       --max-model-len 65536
       --enable-chunked-prefill
       --max-num-batched-tokens 8192
