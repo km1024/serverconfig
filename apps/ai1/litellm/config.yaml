@@ -1,0 +1,9 @@
+model_list:
+  - model_name: qwen3-27b  # The clean alias Open WebUI will display
+    litellm_params:
+      model: openai/unsloth/Qwen3.6-27B-NVFP4  # Must match the vLLM --model flag
+      api_base: http://vllm:8000/v1
+      api_key: vllm_requires_a_dummy_key
+
+general_settings:
+  master_key: sk-1234

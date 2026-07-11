@@ -29,20 +29,15 @@ services:
     security_opt:
       - no-new-privileges:true
 
-  open-webui:
-    image: ghcr.io/open-webui/open-webui:v0.10.2
-    container_name: open_webui
+  litellm:
+    image: docker.litellm.ai/berriai/litellm:v1.91.2
+    container_name: litellm_proxy
     restart: always
-    # SECURITY: This is the only port exposed to your Tailnet
     ports:
-      - "3000:8080"
-    environment:
-      # Open WebUI securely routes traffic internally using the container name
-      - OPENAI_API_BASE_URL=http://vllm:8000/v1
-      - OPENAI_API_KEY=vllm_requires_a_dummy_key
-      - WEBUI_AUTH=True
+      - "4000:4000"
     volumes:
-      - /srv/open-webui/data:/app/backend/data
+      - /srv/deploy/litellm/config.yaml:/app/config.yaml
+    command: [ "--config", "/app/config.yaml", "--port", "4000", "--num_workers", "4" ]
     depends_on:
       - vllm
     networks:
