@@ -1,7 +1,7 @@
 
 services:
   vllm:
-    image: vllm/vllm-openai:v0.22.1
+    image: vllm/vllm-openai:v0.24.0
     container_name: vllm_engine
     restart: always
     runtime: nvidia
@@ -30,7 +30,7 @@ services:
       - no-new-privileges:true
 
   open-webui:
-    image: ghcr.io/open-webui/open-webui:v0.9.6
+    image: ghcr.io/open-webui/open-webui:v0.10.2
     container_name: open_webui
     restart: always
     # SECURITY: This is the only port exposed to your Tailnet
