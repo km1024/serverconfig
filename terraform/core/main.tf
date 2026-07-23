@@ -18,6 +18,11 @@ locals {
       ip       = "10.87.30.1/8"
       data_gb  = 20
     }
+    srv2 = {
+      hostname = "srv2"
+      ip       = "10.87.30.2/8"
+      data_gb  = 20
+    }
   }
 }
 
