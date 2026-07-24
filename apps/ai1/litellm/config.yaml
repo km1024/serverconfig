@@ -1,14 +1,8 @@
 model_list:
-  - model_name: qwen3-27b
+  - model_name: nemotron-75b
     litellm_params:
-      model: openai/nvidia/Qwen3.6-27B-NVFP4  # Must match the vLLM --model flag
-      api_base: http://vllm_27b:8000/v1
-      api_key: vllm_requires_a_dummy_key
-
-  - model_name: qwen3-35b-a3b
-    litellm_params:
-      model: openai/nvidia/Qwen3.6-35B-A3B-NVFP4  # Must match the vLLM --model flag
-      api_base: http://vllm_35b:8000/v1
+      model: openai/nvidia/NVIDIA-Nemotron-Labs-3-Puzzle-75B-A9B-NVFP4  # Must match the vLLM --model flag
+      api_base: http://vllm_nemo_75b:8000/v1
       api_key: vllm_requires_a_dummy_key
 
 general_settings:
