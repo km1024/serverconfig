@@ -18,7 +18,7 @@ variable "proxmox_api_token_secret" {
 }
 
 source "proxmox-iso" "ubuntu" {
-  proxmox_url              = "https://10.1.50.1:8006/api2/json"
+  proxmox_url              = "https://10.87.10.1:8006/api2/json"
   username                 = var.proxmox_api_token_id
   token                    = var.proxmox_api_token_secret
   insecure_skip_tls_verify = true
