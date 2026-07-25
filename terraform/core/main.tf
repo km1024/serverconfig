@@ -3,12 +3,12 @@ locals {
   target_node  = "pve1"
   template_id  = 9000
   gateway      = "10.0.0.1"
-  storage_pool = "zpool" 
-  
-  admin_user   = "ops"
-  admin_keys   = [
+  storage_pool = "zpool"
+
+  admin_user = "ops"
+  admin_keys = [
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINShrwRGM/GTb7F5yvHLS9bIN0Il56ouG2Yz2+3P/ErL karthik@Karthiks-MacBook-Air.local",
-    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJNBpzg7EeX8NMk59rKN+qRb8kTqP5bb41xyh9ysaMrl karthik@manticore" 
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJNBpzg7EeX8NMk59rKN+qRb8kTqP5bb41xyh9ysaMrl karthik@manticore"
   ]
 
   # Machine-Specific Configuration
@@ -31,6 +31,12 @@ resource "proxmox_virtual_environment_vm" "servers" {
 
   name      = each.value.hostname
   node_name = local.target_node
+
+  cpu {
+    type    = "host"
+    cores   = 2
+    sockets = 1
+  }
 
   clone {
     vm_id = local.template_id
@@ -66,4 +72,3 @@ resource "proxmox_virtual_environment_vm" "servers" {
     }
   }
 }
-
