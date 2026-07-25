@@ -6,6 +6,9 @@ networks:
     name: internal_proxy
     driver: bridge
 
+volumes:
+  open-webui-data:
+
 services:
   # ==========================================
   # PUBLIC EDGE: CLOUDFLARE TUNNEL
@@ -113,6 +116,25 @@ services:
   # ==========================================
   # INTERNAL APPS (Routed by Traefik)
   # ==========================================
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:v0.10.2
+    container_name: open-webui
+    restart: unless-stopped
+    networks:
+      - internal_proxy
+    environment:
+      - OPENAI_API_BASE_URL=http://ai1:4000/v1
+      - OPENAI_API_KEY=sk-1234
+      - ENABLE_OLLAMA_API=false
+    volumes:
+      - open-webui-data:/app/backend/data
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.open-webui.rule=Host(`chatgpt.home.fortknocks.net`)"
+      - "traefik.http.routers.open-webui.entrypoints=websecure"
+      - "traefik.http.routers.open-webui.tls=true"
+      - "traefik.http.services.open-webui.loadbalancer.server.port=8080"
+
   test-app:
     image: traefik/whoami
     container_name: whoami_test
@@ -131,4 +153,3 @@ services:
 
       # 4. Tell Traefik to accept traffic on port 443
       - "traefik.http.routers.whoami.entrypoints=websecure"
-
