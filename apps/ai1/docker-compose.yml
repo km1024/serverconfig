@@ -1,8 +1,8 @@
 
 services:
-  vllm_nemo_75b:
-    image: vllm/vllm-openai:v0.24.0
-    container_name: vllm_engine_nemo_75b
+  vllm_qwen4_35b:
+    image: vllm/vllm-openai:qwen4
+    container_name: vllm_engine_qwen4_35b
     restart: always
     runtime: nvidia
     ipc: host
@@ -12,20 +12,22 @@ services:
       - "8000"
     volumes:
       - /srv/huggingface-cache:/root/.cache/huggingface
+    environment:
+      - VLLM_USE_RUST_FRONTEND=1
     env_file:
       - ./vllm.secrets.env
     command: >
-      --model nvidia/NVIDIA-Nemotron-Labs-3-Puzzle-75B-A9B-NVFP4
+      --model nvidia/Qwen4-35B-A3B-NVFP4
       --trust-remote-code
-      --quantization modelopt
       --gpu-memory-utilization 0.70
       --max-model-len 131072
       --enable-chunked-prefill
       --max-num-batched-tokens 16384
       --enable-auto-tool-choice
-      --tool-call-parser qwen3_coder
-      --reasoning-parser nemotron_v3
+      --tool-call-parser qwen4
+      --reasoning-parser qwen4
       --kv-cache-dtype fp8
+      --attention-config.indexer_kv_dtype fp8
       --enable-prefix-caching
     networks:
       - ai_network
@@ -42,7 +44,7 @@ services:
       - /srv/deploy/litellm/config.yaml:/app/config.yaml
     command: [ "--config", "/app/config.yaml", "--port", "4000", "--num_workers", "4" ]
     depends_on:
-      - vllm_nemo_75b
+      - vllm_qwen4_35b
     networks:
       - ai_network
     security_opt:
