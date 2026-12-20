@@ -14,11 +14,13 @@ locals {
   # Machine-Specific Configuration
   vms = {
     srv1 = {
+      vm_id    = 100
       hostname = "srv1"
       ip       = "10.87.30.1/8"
       data_gb  = 20
     }
     srv2 = {
+      vm_id    = 101
       hostname = "srv2"
       ip       = "10.87.30.2/8"
       data_gb  = 20
@@ -29,6 +31,7 @@ locals {
 resource "proxmox_virtual_environment_vm" "servers" {
   for_each = local.vms
 
+  vm_id     = each.value.vm_id
   name      = each.value.hostname
   node_name = local.target_node
 
