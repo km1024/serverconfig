@@ -41,8 +41,8 @@ services:
     ports:
       - "4000:4000"
     volumes:
-      - /srv/deploy/litellm/config.yaml:/app/config.yaml
-    command: [ "--config", "/app/config.yaml", "--port", "4000", "--num_workers", "4" ]
+      - /srv/deploy/litellm:/app/config:ro
+    command: [ "--config", "/app/config/config.yaml", "--port", "4000", "--num_workers", "4" ]
     depends_on:
       - vllm_qwen4_35b
     networks:
