@@ -1,6 +1,6 @@
 ---
 - name: Deploy Docker Compose Applications
-  hosts: linux_servers
+  hosts: app_hosts
   become: yes 
   vars:
     deploy_dir: /srv/deploy
@@ -31,12 +31,15 @@
         path: /srv/letsencrypt
         state: directory
         mode: '0755'
+      when: inventory_hostname in groups['traefik_hosts']
 
     - name: Ensure acme.json exists with strict permissions for Traefik
-      ansible.builtin.file:
-        path: /srv/letsencrypt/acme.json
-        state: touch
+      ansible.builtin.copy:
+        content: ""
+        dest: /srv/letsencrypt/acme.json
+        force: false
         mode: '0600'
+      when: inventory_hostname in groups['traefik_hosts']
 
     - name: Deploy Docker Compose stack
       ansible.builtin.command:

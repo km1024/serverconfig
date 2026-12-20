@@ -2,14 +2,42 @@
 - name: Configure Proxmox Server VMs
   hosts: proxmox_vms
   become: yes # Ensures all tasks run as root via sudo
+  vars:
+    srv_device: /dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi1
+    srv_label: srv-data
+
   pre_tasks:
-    
     # --- PHASE 1: DISK FORMATTING & MOUNTING ---
-    - name: Format the raw block device (/dev/sdb) as ext4
+    - name: Verify data disk exists by stable ID
+      ansible.builtin.stat:
+        path: "{{ srv_device }}"
+      register: srv_disk
+
+    - name: Fail if stable data disk path is missing
+      ansible.builtin.assert:
+        that:
+          - srv_disk.stat.exists
+        fail_msg: "Expected data disk {{ srv_device }} was not found."
+
+    - name: Format the data disk as ext4 if unformatted
       community.general.filesystem:
         fstype: ext4
-        dev: /dev/sdb
+        dev: "{{ srv_device }}"
+        opts: "-L {{ srv_label }}"
         force: no
+
+    - name: Read current filesystem label on data disk
+      ansible.builtin.command:
+        cmd: "e2label {{ srv_device }}"
+      register: current_srv_label
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Ensure data disk has the expected filesystem label
+      ansible.builtin.command:
+        cmd: "e2label {{ srv_device }} {{ srv_label }}"
+      when: current_srv_label.stdout | trim != srv_label
 
     - name: Create the mount point directory
       ansible.builtin.file:
@@ -17,10 +45,10 @@
         state: directory
         mode: '0755'
 
-    - name: Mount the volume and add to /etc/fstab
+    - name: Mount the volume by label and add to /etc/fstab
       ansible.posix.mount:
         path: /srv
-        src: /dev/sdb
+        src: "LABEL={{ srv_label }}"
         fstype: ext4
         state: mounted
 
