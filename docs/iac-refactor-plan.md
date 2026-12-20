@@ -42,6 +42,33 @@ and should have a clear rollback path.
 These boundaries are good and should remain. The refactor is primarily about
 making the assumptions between these layers explicit.
 
+## Progress and priority summary
+
+Priority ratings reflect a single-operator, 4-host homelab (`pve1`, `srv1`,
+`srv2`, `ai1`):
+
+- **Done** — Implemented and verified on live hosts.
+- **Required / Recommended** — Fixes a real operational or data-loss risk now.
+- **When Needed** — Good practice, but wait until a concrete trigger (e.g.,
+  adding a bare-metal x86 host or a 3rd VM).
+- **Overkill for Homelab** — Enterprise polish with low return at current scale;
+  safe to skip.
+
+| Stage | Area | Status | Homelab Priority | Notes |
+| --- | --- | --- | --- | --- |
+| 0 | Record baseline | Done | Required | Host state, mounts, Docker roots, and Terraform plan verified. |
+| 1 | Dependencies & offline CI/lint | Not started | Overkill for Homelab | Low value for 4 hosts; `terraform fmt`/`plan` and `--syntax-check` on demand are enough. |
+| 2 | Capability inventory groups | Partially done (`06b96fb`) | When Needed | Added `app_hosts` and `traefik_hosts`. Defer `baremetal_x86` / `docker_managed` split until a bare-metal x86 host exists. |
+| 3 | `group_vars` / `host_vars` | Not started | When Needed | Useful once host count grows or bare-metal x86 hosts need different `docker_data_root` defaults. |
+| 4 | Split storage from Docker role | Not started | When Needed | Currently `proxmox_vms.yml` only targets Proxmox VMs; split when adding a non-Proxmox Docker host. |
+| 5 | Stable data-disk identity | Done (`06b96fb`) | Required | Uses Proxmox's built-in `/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi1` and `LABEL=srv-data` in `/etc/fstab` (no Terraform churn needed). |
+| 6 | Harden Docker role | Not started | When Needed | Add `arch` map and structured `daemon.json` when adding non-x86 or custom-configured managed Docker hosts. |
+| 7 | Refactor Compose deployment | Partially done (`fcc40df`, `06b96fb`) | Remaining parts: Overkill | Scoped to `app_hosts`, isolated idempotent `acme.json` to `traefik_hosts`, and switched `litellm` to a directory bind mount. Defer `compose_app` role / `docker_compose_v2`. |
+| 8 | Explicit Terraform VM definitions | Partially done (`a0b5d5e`) | Remaining parts: When Needed | Pinned `vm_id` (`100`, `101`). Defer typed variables, `prevent_destroy`, and module extraction until VM #3+. |
+| 9 | Remote Terraform state (R2) | Not started | Required / Recommended | Local `terraform.tfstate` is a single point of failure; Cloudflare R2 takes ~5 minutes to set up. |
+| 10 | Versioned Packer templates | Not started | Overkill for Homelab | Revisit only when rebuilding the Ubuntu template for a new release. |
+| 11 | Encrypt application secrets | Not started | Required / Recommended | Workstation-only `.env` files are easy to lose, and `sk-1234` is currently committed in plaintext. |
+
 ## Design principles
 
 ### Model capabilities separately from machine type
@@ -78,6 +105,16 @@ No Ansible role intended for ordinary Ubuntu Docker installation should run on
 - Move Docker's data root on `ai1`.
 
 Ansible may perform read-only validation of Docker and the NVIDIA runtime there.
+
+### Handle NVIDIA kernel upgrades carefully (`ai1`)
+
+On `ai1` (NVIDIA DGX Spark OS), kernel upgrades must use `apt full-upgrade`
+rather than plain `apt upgrade`. A plain `apt upgrade` can install a new kernel
+image (e.g., `7.0.0-1027-nvidia`) while holding back the matching
+`linux-modules-nvidia-*-open-*` package, leaving the NVIDIA driver unloaded
+after reboot (`failed to initialize NVML: Driver Not Loaded`). Any future
+patching automation should exclude `nvidia_hosts` or explicitly require
+`full-upgrade` followed by `nvidia-smi` verification.
 
 ### Make destructive operations positively identify their target
 
@@ -373,9 +410,17 @@ change when:
 
 Formatting the wrong blank disk is an unacceptable failure mode.
 
-### Terraform-side stable identity
+### Terraform-side stable identity (implemented via Proxmox default serial)
 
-Give the data disk an explicit serial:
+> **Status (Done — `06b96fb`):** Inspection of `srv1` and `srv2` confirmed that
+> Proxmox QEMU automatically assigns `SERIAL=drive-scsi1` to `interface = "scsi1"`
+> and exposes `/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi1`. Because
+> this stable hardware path already exists, [proxmox_vms.yml](../ansible/proxmox_vms.yml)
+> now validates it, ensures the ext4 label `srv-data` via `e2label`, and mounts
+> `/srv` in `/etc/fstab` using `LABEL=srv-data`—achieving stable disk identity
+> with zero Terraform changes or VM downtime.
+
+If a custom serial is ever desired in Terraform, it can still be set:
 
 ```hcl
 disk {
@@ -387,19 +432,9 @@ disk {
 }
 ```
 
-Before implementing this, confirm with a Terraform plan that adding the serial
-updates each disk in place and does not replace it.
-
-After applying it to one test VM, inspect:
-
-```bash
-ls -l /dev/disk/by-id/
-udevadm info --query=property --name=/dev/sdb
-lsblk -o NAME,SERIAL,SIZE,FSTYPE,MOUNTPOINTS
-```
-
-Use the observed `/dev/disk/by-id/...` path rather than assuming its exact
-format in advance.
+Note that changing `serial` on an existing running Proxmox VM requires a full
+**VM stop and start** (not just a guest reboot) before QEMU exposes the new
+`/dev/disk/by-id/` symlink.
 
 ### Role safety checks
 
@@ -421,13 +456,14 @@ The formatting task should never use `force: true`.
 ### Docker dependency
 
 Before setting Docker's data root to `/srv/docker`, the Docker role should
-assert:
+assert (gated so bare-metal hosts using `/var/lib/docker` are not affected):
 
 ```yaml
 - name: Verify the Docker data filesystem is mounted
   ansible.builtin.assert:
     that:
       - ansible_mounts | selectattr('mount', 'equalto', '/srv') | list | length == 1
+  when: docker_data_root.startswith('/srv')
 ```
 
 This prevents Docker data from being written into the root filesystem beneath
@@ -570,7 +606,20 @@ clearest option.
 
 ### Compose deployment flow
 
-The `compose_app` role should:
+> **Current state (`fcc40df`, `06b96fb`):** `deploy_apps.yml` now targets
+> `app_hosts`, scopes `/srv/letsencrypt` and an idempotent `acme.json` task to
+> `traefik_hosts`, and `apps/ai1/docker-compose.yml` mounts `/srv/deploy/litellm`
+> as a read-only directory (`/app/config:ro`) to avoid single-file bind-mount
+> stale-inode issues when Ansible replaces `config.yaml`.
+
+Note on `community.docker.docker_compose_v2`: `ai1` runs Docker Compose v5.2.0
+(from NVIDIA's OS image). The Ansible `docker_compose_v2` module has
+historically been sensitive to Compose CLI output changes and adds collection
+versioning overhead. Keeping plain `docker compose up -d --remove-orphans`
+via `ansible.builtin.command` is simpler and more resilient for this homelab
+until a concrete need arises.
+
+If a reusable `compose_app` role is eventually desired, it can:
 
 1. Assert that Docker is installed and reachable.
 2. Assert that the local app source directory exists.
@@ -578,12 +627,8 @@ The `compose_app` role should:
 4. Copy configuration with intentional file modes.
 5. Render encrypted secrets separately.
 6. Run `docker compose config --quiet` remotely.
-7. Deploy through `community.docker.docker_compose_v2`.
-8. Remove orphaned services when explicitly desired.
-9. Wait for services that declare health checks.
-10. Print a concise service summary.
-
-The role should not infer success solely by parsing Compose stderr.
+7. Deploy via `docker compose up -d --remove-orphans` (or `community.docker.docker_compose_v2` once verified against Compose v5).
+8. Wait for services that declare health checks.
 
 ### Remote layout
 
@@ -763,29 +808,89 @@ in Ansible inventory unless another provisioning system is introduced.
 
 ### Current risk
 
-Local state is correctly ignored by Git, but it is a single point of failure.
-State may also contain sensitive values.
+Local state (`terraform/core/terraform.tfstate`) is correctly ignored by Git,
+but it lives only on the controller workstation and is a single point of
+failure. State may also contain sensitive values and should never be committed
+in plaintext.
 
-### Target backend
+### Target backend: Cloudflare R2
 
-Use an encrypted, versioned remote backend such as:
-
-- Terraform Cloud.
-- An S3-compatible service with versioning and encryption.
-- Another backend that is independent of the VMs managed by this state.
+Because Cloudflare is already used in this environment, **Cloudflare R2**
+(free tier up to 10 GB/month, encrypted at rest, S3-compatible, independent of
+home Proxmox hardware) is the recommended backend. With Terraform v1.10+
+(currently **v1.17.3** locally), native S3 lockfiles (`use_lockfile = true`)
+provide state locking without DynamoDB.
 
 Avoid storing the only copy of state on `srv1` or `srv2`; that creates a
 recovery dependency on infrastructure described by the lost state.
 
+### Cloudflare R2 setup instructions
+
+1. **Create the bucket in the Cloudflare Dashboard:**
+   - Go to **R2 Object Storage** (Cloudflare may prompt for a payment method on
+     file to activate R2 even on the free tier).
+   - Create a private bucket (e.g., `serverconfig-tfstate`) with public access
+     disabled.
+   - Copy your **Account ID** from the R2 Overview page. Your S3 endpoint is
+     `https://<ACCOUNT_ID>.r2.cloudflarestorage.com`.
+
+2. **Create a scoped R2 API token:**
+   - Go to **Manage R2 API Tokens → Create API Token**.
+   - Set **Permissions** to `Object Read & Write`.
+   - Restrict **Specify bucket(s)** to `serverconfig-tfstate` only.
+   - Save the generated **Access Key ID** and **Secret Access Key** (shown once).
+
+3. **Add credentials to `terraform/core/.env` (gitignored):**
+   ```bash
+   AWS_ACCESS_KEY_ID="<r2-access-key-id>"
+   AWS_SECRET_ACCESS_KEY="<r2-secret-access-key>"
+   ```
+   Terraform's `s3` backend reads these environment variables automatically, so
+   no credentials are committed to Git.
+
+4. **Add the `backend "s3"` block to `terraform/core/provider.tf`:**
+   ```hcl
+   terraform {
+     backend "s3" {
+       bucket                      = "serverconfig-tfstate"
+       key                         = "core/terraform.tfstate"
+       region                      = "auto"
+       endpoints                   = { s3 = "https://<ACCOUNT_ID>.r2.cloudflarestorage.com" }
+       use_lockfile                = true
+       skip_credentials_validation = true
+       skip_region_validation      = true
+       skip_requesting_account_id  = true
+       skip_metadata_api_check     = true
+       skip_s3_checksum            = true
+     }
+
+     required_providers {
+       proxmox = {
+         source  = "bpg/proxmox"
+         version = "0.111.0"
+       }
+     }
+   }
+   ```
+
 ### Migration procedure
 
-1. Back up the current state and verify its checksum.
-2. Configure the backend without changing resources.
-3. Run `terraform init -migrate-state`.
-4. Run a full `terraform plan`.
-5. Require `No changes` before considering the migration successful.
-6. Verify backend versioning and recovery.
-7. Retain an encrypted offline backup according to a documented policy.
+1. Copy `terraform/core/terraform.tfstate` to a safe temporary backup outside
+   the repo and record its SHA-256 checksum.
+2. Add the `backend "s3"` block to `terraform/core/provider.tf` without
+   changing any resources.
+3. Source `terraform/core/.env` and migrate state:
+   ```bash
+   set -a; source terraform/core/.env; set +a
+   terraform -chdir=terraform/core init -migrate-state
+   ```
+   Confirm `yes` when prompted to copy existing state to the new backend.
+4. Run a full `terraform -chdir=terraform/core plan` and require `No changes`.
+5. Confirm `core/terraform.tfstate` exists in the R2 bucket in the Cloudflare
+   Dashboard.
+6. Remove the stale local `terraform/core/terraform.tfstate` and
+   `terraform.tfstate.backup` files once remote state is verified, and keep an
+   encrypted offline backup according to a documented policy.
 
 ### Normal apply procedure
 
@@ -992,6 +1097,11 @@ Security changes should not be hidden inside file moves or inventory renames.
 
 ## Stage 0: Record the baseline
 
+- **Status:** Done
+- **Homelab Priority:** Required
+- **Notes:** Baseline verified across `srv1`, `srv2`, and `ai1` (including disk
+  layouts, `/srv` mounts, NVIDIA driver/runtime state, and clean `terraform plan`).
+
 ### Changes
 
 - Add this document.
@@ -1021,6 +1131,13 @@ ansible ai1 -b -m shell -a 'docker info; nvidia-smi'
 
 ## Stage 1: Declare dependencies and offline checks
 
+- **Status:** Not started
+- **Homelab Priority:** Overkill for Homelab
+- **Notes:** A full `Makefile` + `ansible-lint` + `requirements.yml` pipeline
+  adds maintenance overhead for 4 hosts. Running `terraform plan` and
+  `ansible-playbook --syntax-check` directly is sufficient until multiple
+  controllers or contributors are involved.
+
 ### Changes
 
 - Add `ansible/requirements.yml`.
@@ -1038,6 +1155,12 @@ ansible ai1 -b -m shell -a 'docker info; nvidia-smi'
 `Add IaC dependency and validation tooling`
 
 ## Stage 2: Introduce capability-based inventory groups
+
+- **Status:** Partially done (`06b96fb`)
+- **Homelab Priority:** Done for current hosts; remaining groups are **When Needed**
+- **Notes:** Added `[app_hosts]` (`srv1`, `ai1`) and `[traefik_hosts]` (`srv1`)
+  in `ansible/inventory.ini`. Defer adding `baremetal_x86`, `docker_managed`,
+  and `proxmox_guests` aliases until a bare-metal x86 host is actually added.
 
 ### Changes
 
@@ -1069,6 +1192,13 @@ ansible-inventory --host ai1
 
 ## Stage 3: Add group and host variables
 
+- **Status:** Not started
+- **Homelab Priority:** When Needed
+- **Notes:** Current inline playbook/role defaults are short and easy to read.
+  Introduce `group_vars/` and `host_vars/` when a second class of Docker host
+  (e.g., `baremetal_x86` using `/var/lib/docker`) actually needs different
+  defaults.
+
 ### Changes
 
 - Move common values into `group_vars/all.yml`.
@@ -1092,6 +1222,13 @@ configuration playbooks until unexpected precedence conflicts are resolved.
 `Move host configuration into inventory variables`
 
 ## Stage 4: Split Proxmox storage from Docker
+
+- **Status:** Not started
+- **Homelab Priority:** When Needed
+- **Notes:** Currently `proxmox_vms.yml` only targets `proxmox_vms` (`ai1` is
+  already excluded). Extracting `proxmox_guest_storage` into its own role and
+  playbook is only necessary once you manage Docker on a non-Proxmox Ubuntu
+  host.
 
 ### Changes
 
@@ -1122,6 +1259,13 @@ configuration playbooks until unexpected precedence conflicts are resolved.
 - `Target Docker role by managed capability`
 
 ## Stage 5: Make data-disk identity stable
+
+- **Status:** Done (`06b96fb`)
+- **Homelab Priority:** Required
+- **Notes:** Implemented in `ansible/proxmox_vms.yml` using Proxmox's existing
+  `/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi1` path, `e2label`
+  (`srv-data`), and `LABEL=srv-data` in `/etc/fstab` on both `srv1` and `srv2`
+  (verified idempotent, zero downtime, no Terraform disk changes needed).
 
 ### Changes
 
@@ -1156,6 +1300,14 @@ successful reboot and idempotence checks, roll out to `srv1`.
 
 ## Stage 6: Harden the Docker role
 
+- **Status:** Not started
+- **Homelab Priority:** When Needed (partially **Overkill for Homelab**)
+- **Notes:** `arch=amd64` and the minimal `daemon.json` work fine for current
+  x86-64 Proxmox VMs. Add the arch map, templated `daemon.json`, and
+  `when: docker_data_root.startswith('/srv')` mount assertion when adding
+  ARM/bare-metal managed Docker hosts or extra daemon options (like log
+  rotation). Automated data-root migration guards are overkill for now.
+
 ### Changes
 
 - Add architecture mapping.
@@ -1176,6 +1328,16 @@ successful reboot and idempotence checks, roll out to `srv1`.
 `Harden managed Docker installation role`
 
 ## Stage 7: Refactor Compose deployment
+
+- **Status:** Partially done (`fcc40df`, `06b96fb`)
+- **Homelab Priority:** Core cleanup **Done**; remaining abstractions are **Overkill for Homelab**
+- **Notes:** `deploy_apps.yml` now targets `app_hosts` (`srv2` skipped), scopes
+  Let's Encrypt and an idempotent `acme.json` to `traefik_hosts`, and
+  `apps/ai1/docker-compose.yml` uses a read-only directory bind mount for
+  `litellm` (`/srv/deploy/litellm:/app/config:ro`) to prevent stale-inode
+  issues. Extracting a `compose_app` role, switching to `docker_compose_v2`
+  (risky against Compose v5.2.0 on `ai1`), and building custom config-reconcile
+  automation are overkill while the playbook is ~50 lines.
 
 ### Changes
 
@@ -1213,6 +1375,13 @@ those hosts.
 
 ## Stage 8: Make Terraform definitions explicit
 
+- **Status:** Partially done (`a0b5d5e`)
+- **Homelab Priority:** Explicit `vm_id` **Done**; remaining items are **When Needed / Overkill**
+- **Notes:** Pinned explicit `vm_id` (`100` for `srv1`, `101` for `srv2`) in
+  `terraform/core/main.tf` and verified `terraform plan` reports no changes.
+  Defer typed `variable "vms"`, `prevent_destroy`, explicit `memory` overrides,
+  and module extraction until you add a 3rd+ VM or want stricter guardrails.
+
 ### Changes
 
 - Add explicit current VM IDs.
@@ -1232,6 +1401,13 @@ those hosts.
 - `Protect managed Proxmox VMs from accidental destruction`
 
 ## Stage 9: Migrate Terraform state
+
+- **Status:** Not started
+- **Homelab Priority:** Required / Recommended
+- **Notes:** Local `terraform.tfstate` is a real single point of failure if the
+  workstation is lost. Follow the Cloudflare R2 setup instructions in
+  [Terraform state and operational safety](#terraform-state-and-operational-safety)
+  above (~5 minutes, free tier, native `use_lockfile = true`).
 
 ### Changes
 
@@ -1254,6 +1430,12 @@ Do not include backend credentials in the commit.
 
 ## Stage 10: Version the Packer template lifecycle
 
+- **Status:** Not started
+- **Homelab Priority:** Overkill for Homelab
+- **Notes:** Only worth revisiting when you actually need to build a newer
+  Ubuntu template (e.g., Ubuntu 26.04 LTS). Existing VMs are full clones and
+  are updated in place.
+
 ### Changes
 
 - Pin plugin compatibility.
@@ -1272,6 +1454,14 @@ Do not include backend credentials in the commit.
 `Version Proxmox Ubuntu template builds`
 
 ## Stage 11: Encrypt application secrets
+
+- **Status:** Not started
+- **Homelab Priority:** Required / Recommended
+- **Notes:** Worth doing soon because `.env` and `*.secrets.env` currently live
+  only on one workstation, and `sk-1234` is committed in plaintext in both
+  `apps/ai1/litellm/config.yaml` and `apps/srv1/docker-compose.yml`. Keep it
+  simple: pick one tool (SOPS+age if you also want to encrypt Terraform/Compose
+  `.env` files directly; Ansible Vault if you prefer zero extra binaries).
 
 ### Changes
 
@@ -1345,34 +1535,33 @@ Do not include backend credentials in the commit.
 
 ## Definition of done
 
-The refactor is complete when:
+### Core homelab goals (required / recommended)
 
-- Inventory groups express topology, Docker ownership, and application roles
-  independently.
-- `ai1` cannot receive the Ansible Docker role through group inheritance.
-- Proxmox VM storage uses a stable device identity and safe assertions.
-- Future bare-metal x86 hosts can receive Docker without receiving Proxmox
-  storage tasks.
-- Application deployment targets only hosts with application stacks.
-- Traefik-specific preparation is not part of the generic deployment flow.
-- Terraform VM IDs and input types are explicit.
-- Terraform state is encrypted, backed up, and recoverable.
-- Packer templates have a documented version lifecycle.
-- Ansible collection dependencies are declared.
-- Offline formatting, syntax, lint, and Compose validation are repeatable.
-- Operational secrets are encrypted and are not duplicated as tracked
-  plaintext.
-- Reapplying Ansible produces no unexpected changes.
-- A full Terraform plan reports no drift after each infrastructure rollout.
+- [x] `ai1` cannot receive the Ansible Docker role through group inheritance.
+- [x] Proxmox VM storage uses a stable device identity (`/dev/disk/by-id/...drive-scsi1`) and `LABEL=srv-data` in `/etc/fstab`.
+- [x] Application deployment targets only `app_hosts` (`srv1`, `ai1`).
+- [x] Traefik-specific preparation (`acme.json`) is scoped to `traefik_hosts` and is idempotent.
+- [x] LiteLLM config uses a directory bind mount to avoid stale-inode issues on Ansible file replacement.
+- [x] Terraform VM IDs are explicit (`100`, `101`) and `terraform plan` reports no drift.
+- [ ] Terraform state is migrated to Cloudflare R2 (see Stage 9).
+- [ ] Operational secrets are encrypted into Git and tracked plaintext keys (`sk-1234`) are removed (see Stage 11).
+
+### Deferred / scale-driven goals (do only when needed)
+
+- [ ] Add `baremetal_x86` / `docker_managed` groups and split `proxmox_guest_storage` from `docker` (when adding a bare-metal x86 Docker host).
+- [ ] Move defaults into `group_vars/` and `host_vars/`, and harden the `docker` role for multi-arch / custom `daemon.json` (when host diversity grows).
+- [ ] Extract a Terraform VM module and add `prevent_destroy` / typed inputs (when adding VM #3+).
+- [ ] Version Packer templates (when building the next Ubuntu LTS template).
+- [ ] Add `ansible/requirements.yml`, `Makefile`, and offline lint/CI checks (if managing from multiple controllers or with collaborators).
 
 ## Decisions to make during implementation
 
 The following choices should be made explicitly at the relevant stage rather
 than assumed now:
 
-1. Whether to use SOPS or Ansible Vault.
-2. Which remote Terraform backend to use.
-3. Whether to enable both Terraform `prevent_destroy` and Proxmox protection.
+1. Whether to use SOPS or Ansible Vault (remaining high-priority decision).
+2. ~~Which remote Terraform backend to use~~ — **Decided: Cloudflare R2 (`backend "s3"` with `use_lockfile = true`).**
+3. Whether to enable both Terraform `prevent_destroy` and Proxmox protection (defer until needed).
 4. Whether Compose deployment should retain or delete unknown remote files.
 5. Whether to introduce a Terraform module immediately or when the third VM is
    added.
